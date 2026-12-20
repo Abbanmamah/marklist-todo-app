@@ -1,0 +1,68 @@
+{
+  "entities": {
+    "TodoList": {
+      "title": "TodoList",
+      "description": "A user-owned to-do list container stored under the owner's user path.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display name of the list. Must contain at least one non-whitespace character.",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": ".*\\S.*"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the list was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the list was last modified."
+        }
+      },
+      "required": ["name", "createdAt", "updatedAt"]
+    },
+    "TodoItem": {
+      "title": "TodoItem",
+      "description": "A single task belonging to a user-owned to-do list.",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Task description text. Must contain at least one non-whitespace character.",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": ".*\\S.*"
+        },
+        "done": {
+          "type": "boolean",
+          "description": "Whether the item has been completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the item was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the item was last modified."
+        }
+      },
+      "required": ["text", "done", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/lists/{listId}": {
+      "schema": { "$ref": "#/entities/TodoList" },
+      "description": "Private to-do lists owned strictly by the authenticated user matching userId."
+    },
+    "/users/{userId}/lists/{listId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/TodoItem" },
+      "description": "Private to-do items belonging to a list owned strictly by the authenticated user matching userId."
+    }
+  }
+}

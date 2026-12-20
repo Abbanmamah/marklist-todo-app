@@ -1,0 +1,6 @@
+{
+  "name": "Marklist",
+  "description": "A clean, private to-do list web app with real email and password accounts synced to the cloud.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
