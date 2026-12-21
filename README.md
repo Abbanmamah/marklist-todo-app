@@ -1,6 +1,6 @@
-# Marklist — Private To-Do List Web App
+# NEXORA Marklist — Private To-Do List Web App
 
-Marklist is a responsive To-Do List web application with real user accounts backed by Firebase Authentication and Cloud Firestore. Every list and task is stored on the server, isolated per user via Firestore Security Rules, and synced across devices.
+NEXORA Marklist is a responsive To-Do List web application with real user accounts backed by Firebase Authentication and Cloud Firestore. Every list and task is stored on the server, isolated per user via Firestore Security Rules, and synced across devices.
 
 ## What Was Built
 

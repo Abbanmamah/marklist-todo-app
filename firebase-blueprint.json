@@ -2,7 +2,7 @@
   "entities": {
     "TodoList": {
       "title": "TodoList",
-      "description": "A user-owned to-do list container stored under the owner's user path.",
+      "description": "A to-do list owned by ownerId and optionally shared with members via a members subcollection.",
       "type": "object",
       "properties": {
         "name": {
@@ -11,6 +11,15 @@
           "minLength": 1,
           "maxLength": 100,
           "pattern": ".*\\S.*"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the list owner (immutable). Legacy documents without this field are treated as owned by the path userId and backfilled on load."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "description": "Normalized lowercase email of the list owner.",
+          "maxLength": 254
         },
         "createdAt": {
           "type": "string",
@@ -23,11 +32,159 @@
           "description": "Server timestamp when the list was last modified."
         }
       },
-      "required": ["name", "createdAt", "updatedAt"]
+      "required": ["name", "ownerId", "ownerEmail", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private per-user profile metadata storing onboarding tutorial completion state.",
+      "type": "object",
+      "properties": {
+        "tutorialSeen": {
+          "type": "boolean",
+          "description": "Whether the user has seen or dismissed the welcome tutorial banner."
+        },
+        "tutorialSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the tutorial state was last recorded."
+        }
+      },
+      "required": ["tutorialSeen", "tutorialSeenAt"]
+    },
+    "ListMember": {
+      "title": "ListMember",
+      "description": "A member granted editor or viewer access to a shared list.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the member (matches document ID)."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["editor", "viewer"],
+          "description": "Permission role granted on the shared list."
+        },
+        "email": {
+          "type": "string",
+          "description": "Normalized lowercase email of the member.",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Optional display name of the member (empty string if unset).",
+          "maxLength": 100
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the member accepted the invitation (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the member role was last updated."
+        }
+      },
+      "required": ["uid", "role", "email", "displayName", "joinedAt", "updatedAt"]
+    },
+    "MembershipPointer": {
+      "title": "MembershipPointer",
+      "description": "Private index under users/{userId}/memberships/{listId} pointing to a shared list owned by another user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the list owner."
+        },
+        "listId": {
+          "type": "string",
+          "description": "ID of the shared list."
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the pointer was created."
+        }
+      },
+      "required": ["ownerId", "listId", "joinedAt"]
+    },
+    "Invitation": {
+      "title": "Invitation",
+      "description": "Email-based invitation to join a list with a specific role. Document ID is deterministically listId__inviteeEmail to prevent duplicate pending invites.",
+      "type": "object",
+      "properties": {
+        "listId": {
+          "type": "string",
+          "description": "ID of the list being shared."
+        },
+        "listName": {
+          "type": "string",
+          "description": "Snapshot display name of the list at invite time.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the list owner creating the invitation."
+        },
+        "ownerEmail": {
+          "type": "string",
+          "description": "Normalized lowercase email of the list owner.",
+          "maxLength": 254
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Display name of the list owner (empty string if unset).",
+          "maxLength": 100
+        },
+        "inviteeEmail": {
+          "type": "string",
+          "description": "Normalized lowercase email address of the invited user.",
+          "maxLength": 254
+        },
+        "role": {
+          "type": "string",
+          "enum": ["editor", "viewer"],
+          "description": "Role granted upon acceptance."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined", "revoked"],
+          "description": "Current invitation lifecycle status."
+        },
+        "inviteeUid": {
+          "type": "string",
+          "description": "UID of the user who accepted or declined (empty string while pending or revoked)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invitation was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the invitation was last updated."
+        }
+      },
+      "required": [
+        "listId",
+        "listName",
+        "ownerId",
+        "ownerEmail",
+        "ownerName",
+        "inviteeEmail",
+        "role",
+        "status",
+        "inviteeUid",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "TodoItem": {
       "title": "TodoItem",
-      "description": "A single task belonging to a user-owned to-do list.",
+      "description": "A single task belonging to a to-do list with priority level and ordering.",
       "type": "object",
       "properties": {
         "text": {
@@ -41,6 +198,15 @@
           "type": "boolean",
           "description": "Whether the item has been completed."
         },
+        "priority": {
+          "type": "string",
+          "enum": ["low", "medium", "high", "urgent"],
+          "description": "Priority level used to group open items. Legacy documents without this field default to medium."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Numeric ordering position within the item's priority group. Legacy documents without this field order by createdAt."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -52,17 +218,33 @@
           "description": "Server timestamp when the item was last modified."
         }
       },
-      "required": ["text", "done", "createdAt", "updatedAt"]
+      "required": ["text", "done", "priority", "sortOrder", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile document strictly readable and writable only by userId."
+    },
     "/users/{userId}/lists/{listId}": {
       "schema": { "$ref": "#/entities/TodoList" },
-      "description": "Private to-do lists owned strictly by the authenticated user matching userId."
+      "description": "To-do lists owned by userId and readable by accepted members."
+    },
+    "/users/{userId}/lists/{listId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ListMember" },
+      "description": "Accepted members and roles for a list. Readable by owner and members; created only by accepting a matching pending invitation; role updated or member removed only by owner (or self-removal by member)."
     },
     "/users/{userId}/lists/{listId}/items/{itemId}": {
       "schema": { "$ref": "#/entities/TodoItem" },
-      "description": "Private to-do items belonging to a list owned strictly by the authenticated user matching userId."
+      "description": "To-do items readable by owner, editors, and viewers; writable by owner and editors only."
+    },
+    "/users/{userId}/memberships/{listId}": {
+      "schema": { "$ref": "#/entities/MembershipPointer" },
+      "description": "Private list of shared list pointers belonging strictly to userId."
+    },
+    "/invitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/Invitation" },
+      "description": "Email-addressed list invitations readable strictly by the owner and matching invitee."
     }
   }
 }

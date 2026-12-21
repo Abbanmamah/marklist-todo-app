@@ -6,7 +6,9 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthPage } from './components/AuthPage';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ProtectedRoute, PublicOnlyRoute } from './components/ProtectedRoute';
+import { ForgotPasswordPage } from './components/ForgotPasswordPage';
+import { ProtectedRoute, PublicOnlyRoute, VerifyEmailRoute } from './components/ProtectedRoute';
+import { VerifyEmailPage } from './components/VerifyEmailPage';
 import { Workspace } from './components/Workspace';
 import { AuthProvider } from './context/AuthContext';
 
@@ -33,6 +35,22 @@ export default function App() {
               }
             />
             <Route
+              path="/forgot-password"
+              element={
+                <PublicOnlyRoute>
+                  <ForgotPasswordPage />
+                </PublicOnlyRoute>
+              }
+            />
+            <Route
+              path="/verify-email"
+              element={
+                <VerifyEmailRoute>
+                  <VerifyEmailPage />
+                </VerifyEmailRoute>
+              }
+            />
+            <Route
               path="/"
               element={
                 <ProtectedRoute>
@@ -45,6 +63,14 @@ export default function App() {
               element={
                 <ProtectedRoute>
                   <Workspace />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/invitations"
+              element={
+                <ProtectedRoute>
+                  <Workspace mode="invitations" />
                 </ProtectedRoute>
               }
             />

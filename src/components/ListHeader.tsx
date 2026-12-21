@@ -1,28 +1,37 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Loader2, Pencil, Trash2, X } from 'lucide-react';
+import { Loader2, LogOut, Pencil, Share2, Trash2, X } from 'lucide-react';
 import type { TodoList } from '../types';
 import { formatOpenLabel, LIMITS, validateListName } from '../utils/todoRules';
+import { RoleBadge } from './RoleBadge';
 
 interface ListHeaderProps {
   list: TodoList;
   openCount: number;
   doneCount: number;
+  memberCount: number;
   onRename: (nextName: string) => Promise<void>;
+  onRequestShare: () => void;
   onRequestDelete: () => void;
+  onRequestLeave: () => void;
 }
 
 export function ListHeader({
   list,
   openCount,
   doneCount,
+  memberCount,
   onRename,
+  onRequestShare,
   onRequestDelete,
+  onRequestLeave,
 }: ListHeaderProps) {
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(list.name);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const isOwner = list.myRole === 'owner';
 
   useEffect(() => {
     setRenaming(false);
@@ -42,7 +51,7 @@ export function ListHeader({
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (saving) return;
+    if (saving || !isOwner) return;
 
     const check = validateListName(draft);
     if (!check.valid) {
@@ -71,7 +80,7 @@ export function ListHeader({
 
   return (
     <header className="border-b border-[#E4E7EC] pb-6">
-      {renaming ? (
+      {renaming && isOwner ? (
         <form onSubmit={handleSubmit} noValidate className="space-y-2">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <label htmlFor="rename-list-input" className="sr-only">
@@ -137,10 +146,13 @@ export function ListHeader({
       ) : (
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
-            <h1 className="break-words text-2xl font-semibold tracking-tight text-[#14181F] sm:text-[28px]">
-              {list.name}
-            </h1>
-            <p className="mt-1.5 flex items-center gap-2 text-sm text-[#5A6472] tabular-nums">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="break-words text-2xl font-semibold tracking-tight text-[#14181F] sm:text-[28px]">
+                {list.name}
+              </h1>
+              {!isOwner && <RoleBadge role={list.myRole} />}
+            </div>
+            <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sm text-[#5A6472] tabular-nums">
               <span>{formatOpenLabel(openCount)}</span>
               {doneCount > 0 && (
                 <>
@@ -148,30 +160,71 @@ export function ListHeader({
                   <span>{doneCount} done</span>
                 </>
               )}
+              {isOwner && memberCount > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    Shared with {memberCount} {memberCount === 1 ? 'person' : 'people'}
+                  </span>
+                </>
+              )}
+              {!isOwner && list.ownerEmail && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Shared by {list.ownerEmail}</span>
+                </>
+              )}
+              {list.myRole === 'viewer' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>View only</span>
+                </>
+              )}
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(list.name);
-                setError(null);
-                setRenaming(true);
-              }}
-              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#D4D9E1] bg-white px-3.5 py-2 text-sm font-medium text-[#14181F] transition-colors hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
-            >
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-              Rename
-            </button>
-            <button
-              type="button"
-              onClick={onRequestDelete}
-              className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#D4D9E1] bg-white px-3.5 py-2 text-sm font-medium text-[#B42318] transition-colors hover:border-[#F3C6C6] hover:bg-[#FDF3F3] whitespace-nowrap shrink-0"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Delete
-            </button>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {isOwner ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onRequestShare}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#D4D9E1] bg-white px-3.5 py-2 text-sm font-medium text-[#14181F] transition-colors hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
+                >
+                  <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  {memberCount > 0 ? `Share (${memberCount})` : 'Share'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(list.name);
+                    setError(null);
+                    setRenaming(true);
+                  }}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#D4D9E1] bg-white px-3.5 py-2 text-sm font-medium text-[#14181F] transition-colors hover:bg-[#F6F7F9] whitespace-nowrap shrink-0"
+                >
+                  <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                  Rename
+                </button>
+                <button
+                  type="button"
+                  onClick={onRequestDelete}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#D4D9E1] bg-white px-3.5 py-2 text-sm font-medium text-[#B42318] transition-colors hover:border-[#F3C6C6] hover:bg-[#FDF3F3] whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Delete
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onRequestLeave}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-[#D4D9E1] bg-white px-3.5 py-2 text-sm font-medium text-[#B42318] transition-colors hover:border-[#F3C6C6] hover:bg-[#FDF3F3] whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                Leave list
+              </button>
+            )}
           </div>
         </div>
       )}

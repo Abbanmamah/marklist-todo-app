@@ -21,7 +21,7 @@ export function SessionLoader() {
 }
 
 export function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, authReady } = useAuth();
+  const { user, authReady, isVerified } = useAuth();
   const location = useLocation();
 
   if (!authReady) {
@@ -32,18 +32,40 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
 
+  if (!isVerified) {
+    return <Navigate to="/verify-email" state={{ from: location.pathname }} replace />;
+  }
+
+  return <>{children}</>;
+}
+
+export function VerifyEmailRoute({ children }: { children: ReactNode }) {
+  const { user, authReady, isVerified } = useAuth();
+
+  if (!authReady) {
+    return <SessionLoader />;
+  }
+
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (isVerified) {
+    return <Navigate to="/" replace />;
+  }
+
   return <>{children}</>;
 }
 
 export function PublicOnlyRoute({ children }: { children: ReactNode }) {
-  const { user, authReady } = useAuth();
+  const { user, authReady, isVerified } = useAuth();
 
   if (!authReady) {
     return <SessionLoader />;
   }
 
   if (user) {
-    return <Navigate to="/" replace />;
+    return <Navigate to={isVerified ? '/' : '/verify-email'} replace />;
   }
 
   return <>{children}</>;

@@ -10,12 +10,30 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Shared Security Primitives
     // -------------------------------------------------------------------------
+    function isVerifiedUser() {
+      return request.auth != null
+        && (
+          (('email_verified' in request.auth.token) && request.auth.token.email_verified == true)
+          || (
+            ('firebase' in request.auth.token)
+            && ('sign_in_provider' in request.auth.token.firebase)
+            && (request.auth.token.firebase.sign_in_provider in ['google.com', 'github.com'])
+          )
+        );
+    }
+
     function isSignedIn() {
-      return request.auth != null;
+      return isVerifiedUser();
     }
 
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function authEmail() {
+      return isVerifiedUser() && ('email' in request.auth.token) && (request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
     }
 
     function incoming() {
@@ -33,25 +51,142 @@ service cloud.firestore {
         && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    // Validation blueprint synced with firebase-blueprint.json TodoList:
-    // name: non-empty string (trimmed size >= 1), maxLength 100
-    function isValidList(data) {
-      return data.keys().hasAll(['name', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'createdAt', 'updatedAt'])
-        && data.name is string
-        && data.name.size() >= 1
-        && data.name.size() <= 100
-        && data.name.trim().size() >= 1
+    // Deterministic invitation ID format: {listId}__{normalizedLowercaseEmail}
+    function isValidInviteId(id) {
+      return id is string
+        && id.size() >= 5
+        && id.size() <= 384
+        && id.matches('^[a-zA-Z0-9_\\-.+@]+$');
+    }
+
+    function isValidEmail(value) {
+      return value is string
+        && value.size() >= 3
+        && value.size() <= 254
+        && value == value.lower()
+        && value.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isValidPriority(value) {
+      return value is string && value in ['low', 'medium', 'high', 'urgent'];
+    }
+
+    function isValidMemberRole(value) {
+      return value is string && value in ['editor', 'viewer'];
+    }
+
+    function isValidInviteStatus(value) {
+      return value is string && value in ['pending', 'accepted', 'declined', 'revoked'];
+    }
+
+    function memberPath(ownerId, listId, memberUid) {
+      return /databases/$(database)/documents/users/$(ownerId)/lists/$(listId)/members/$(memberUid);
+    }
+
+    function listPath(ownerId, listId) {
+      return /databases/$(database)/documents/users/$(ownerId)/lists/$(listId);
+    }
+
+    function invitationPath(inviteId) {
+      return /databases/$(database)/documents/invitations/$(inviteId);
+    }
+
+    function isMember(ownerId, listId) {
+      return isSignedIn() && exists(memberPath(ownerId, listId, request.auth.uid));
+    }
+
+    function isEditor(ownerId, listId) {
+      return isSignedIn()
+        && exists(memberPath(ownerId, listId, request.auth.uid))
+        && get(memberPath(ownerId, listId, request.auth.uid)).data.role == 'editor';
+    }
+
+    function canReadList(ownerId, listId) {
+      return isOwner(ownerId) || isMember(ownerId, listId);
+    }
+
+    function canEditItems(ownerId, listId) {
+      return isOwner(ownerId) || isEditor(ownerId, listId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints (synced with firebase-blueprint.json)
+    // -------------------------------------------------------------------------
+    function isValidListName(name) {
+      return name is string
+        && name.size() >= 1
+        && name.size() <= 100
+        && name.trim().size() >= 1;
+    }
+
+    function isValidListCreate(data, ownerId) {
+      return data.keys().hasAll(['name', 'ownerId', 'ownerEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'ownerId', 'ownerEmail', 'createdAt', 'updatedAt'])
+        && isValidListName(data.name)
+        && data.ownerId == ownerId
+        && (data.ownerEmail == '' || isValidEmail(data.ownerEmail))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    // Validation blueprint synced with firebase-blueprint.json TodoItem:
-    // text: non-empty string (trimmed size >= 1), maxLength 300, done: boolean
-    function isValidItem(data) {
-      return data.keys().hasAll(['text', 'done', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['text', 'done', 'createdAt', 'updatedAt'])
-        && data.text is string
+    // Allows legacy lists missing ownerId/ownerEmail to be renamed or backfilled safely
+    function isValidListUpdate(data, ownerId) {
+      return data.keys().hasAll(['name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'ownerId', 'ownerEmail', 'createdAt', 'updatedAt'])
+        && isValidListName(data.name)
+        && (!('ownerId' in data) || data.ownerId == ownerId)
+        && (!('ownerEmail' in data) || data.ownerEmail == '' || isValidEmail(data.ownerEmail))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, memberUid) {
+      return data.keys().hasAll(['uid', 'role', 'email', 'displayName', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'role', 'email', 'displayName', 'joinedAt', 'updatedAt'])
+        && data.uid == memberUid
+        && isValidMemberRole(data.role)
+        && isValidEmail(data.email)
+        && data.displayName is string
+        && data.displayName.size() <= 100
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMembershipPointer(data, userId, listId) {
+      return data.keys().hasAll(['ownerId', 'listId', 'joinedAt'])
+        && data.keys().hasOnly(['ownerId', 'listId', 'joinedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId != userId
+        && data.listId == listId
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidInvitation(data) {
+      return data.keys().hasAll([
+          'listId', 'listName', 'ownerId', 'ownerEmail', 'ownerName',
+          'inviteeEmail', 'role', 'status', 'inviteeUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'listId', 'listName', 'ownerId', 'ownerEmail', 'ownerName',
+          'inviteeEmail', 'role', 'status', 'inviteeUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.listId)
+        && isValidListName(data.listName)
+        && isValidId(data.ownerId)
+        && (data.ownerEmail == '' || isValidEmail(data.ownerEmail))
+        && data.ownerName is string
+        && data.ownerName.size() <= 100
+        && isValidEmail(data.inviteeEmail)
+        && isValidMemberRole(data.role)
+        && isValidInviteStatus(data.status)
+        && data.inviteeUid is string
+        && data.inviteeUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasValidCoreItemFields(data) {
+      return data.text is string
         && data.text.size() >= 1
         && data.text.size() <= 300
         && data.text.trim().size() >= 1
@@ -60,58 +195,259 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidItemCreate(data) {
+      return data.keys().hasAll(['text', 'done', 'priority', 'sortOrder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['text', 'done', 'priority', 'sortOrder', 'createdAt', 'updatedAt'])
+        && hasValidCoreItemFields(data)
+        && isValidPriority(data.priority)
+        && data.sortOrder is number;
+    }
+
+    function isValidItemUpdate(data) {
+      return data.keys().hasAll(['text', 'done', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['text', 'done', 'priority', 'sortOrder', 'createdAt', 'updatedAt'])
+        && hasValidCoreItemFields(data)
+        && (!('priority' in data) || isValidPriority(data.priority))
+        && (!('sortOrder' in data) || data.sortOrder is number);
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['tutorialSeen', 'tutorialSeenAt'])
+        && data.keys().hasOnly(['tutorialSeen', 'tutorialSeenAt'])
+        && data.tutorialSeen is bool
+        && data.tutorialSeenAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
-    // User-Owned Lists: /users/{userId}/lists/{listId}
+    // User Profile: /users/{userId}
+    // Private per-user onboarding state (tutorialSeen, tutorialSeenAt)
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().tutorialSeenAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().tutorialSeenAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['tutorialSeen', 'tutorialSeenAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // -------------------------------------------------------------------------
+    // Lists: /users/{userId}/lists/{listId}
     // -------------------------------------------------------------------------
     match /users/{userId}/lists/{listId} {
-      allow get: if isOwner(userId) && isValidId(listId);
+      allow get: if isValidId(listId) && canReadList(userId, listId);
       allow list: if isOwner(userId);
 
       allow create: if isOwner(userId)
         && isValidId(listId)
-        && isValidList(incoming())
+        && isValidListCreate(incoming(), userId)
+        && (authEmail() == '' || incoming().ownerEmail == authEmail())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
       allow update: if isOwner(userId)
         && isValidId(listId)
-        && isValidList(incoming())
+        && isValidListUpdate(incoming(), userId)
         && incoming().createdAt == existing().createdAt
+        && (!('ownerId' in existing()) || incoming().ownerId == existing().ownerId)
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+        && (
+          // Rename list (and optionally backfill ownerId/ownerEmail on legacy lists)
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ownerId', 'ownerEmail', 'updatedAt'])
+          // Pure metadata backfill on legacy lists
+          || incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'ownerEmail', 'updatedAt'])
+        );
 
       allow delete: if isOwner(userId) && isValidId(listId);
+
+      // -----------------------------------------------------------------------
+      // List Members: /users/{userId}/lists/{listId}/members/{memberUid}
+      // -----------------------------------------------------------------------
+      match /members/{memberUid} {
+        allow get: if isValidId(listId) && isValidId(memberUid) && canReadList(userId, listId);
+        allow list: if isValidId(listId) && canReadList(userId, listId);
+
+        // Only the invited user can create their own member doc by atomically
+        // accepting a matching pending invitation created by the list owner.
+        allow create: if isSignedIn()
+          && request.auth.uid == memberUid
+          && !isOwner(userId)
+          && isValidId(listId)
+          && isValidId(memberUid)
+          && authEmail() != ''
+          && isValidMember(incoming(), memberUid)
+          && incoming().email == authEmail()
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(listPath(userId, listId))
+          && exists(invitationPath(listId + '__' + authEmail()))
+          && get(invitationPath(listId + '__' + authEmail())).data.status == 'pending'
+          && get(invitationPath(listId + '__' + authEmail())).data.ownerId == userId
+          && get(invitationPath(listId + '__' + authEmail())).data.listId == listId
+          && get(invitationPath(listId + '__' + authEmail())).data.inviteeEmail == authEmail()
+          && incoming().role == get(invitationPath(listId + '__' + authEmail())).data.role
+          && getAfter(invitationPath(listId + '__' + authEmail())).data.status == 'accepted'
+          && getAfter(invitationPath(listId + '__' + authEmail())).data.inviteeUid == request.auth.uid;
+
+        // Only the list owner can change a member's role (editor <-> viewer).
+        allow update: if isOwner(userId)
+          && isValidId(listId)
+          && isValidId(memberUid)
+          && isValidMember(incoming(), memberUid)
+          && incoming().uid == existing().uid
+          && incoming().email == existing().email
+          && incoming().displayName == existing().displayName
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'updatedAt']);
+
+        // Owner can remove any member; member can remove themselves (leave).
+        allow delete: if isValidId(listId)
+          && isValidId(memberUid)
+          && (isOwner(userId) || (isSignedIn() && request.auth.uid == memberUid));
+      }
 
       // -----------------------------------------------------------------------
       // List Items: /users/{userId}/lists/{listId}/items/{itemId}
       // -----------------------------------------------------------------------
       match /items/{itemId} {
-        allow get: if isOwner(userId) && isValidId(listId) && isValidId(itemId);
-        allow list: if isOwner(userId);
+        allow get: if isValidId(listId) && isValidId(itemId) && canReadList(userId, listId);
+        allow list: if isValidId(listId) && canReadList(userId, listId);
 
-        allow create: if isOwner(userId)
-          && isValidId(listId)
+        allow create: if isValidId(listId)
           && isValidId(itemId)
-          && isValidItem(incoming())
+          && canEditItems(userId, listId)
+          && isValidItemCreate(incoming())
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId)/lists/$(listId));
+          && exists(listPath(userId, listId));
 
-        allow update: if isOwner(userId)
-          && isValidId(listId)
+        allow update: if isValidId(listId)
           && isValidId(itemId)
-          && isValidItem(incoming())
+          && canEditItems(userId, listId)
+          && isValidItemUpdate(incoming())
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && (
-            // Action: Edit item text
-            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])
-            // Action: Toggle completion status
-            || incoming().diff(existing()).affectedKeys().hasOnly(['done', 'updatedAt'])
+            // Action: Edit item text (and optionally change/upgrade priority & sortOrder)
+            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'priority', 'sortOrder', 'updatedAt'])
+            // Action: Toggle completion status (and optionally upgrade priority & sortOrder)
+            || incoming().diff(existing()).affectedKeys().hasOnly(['done', 'priority', 'sortOrder', 'updatedAt'])
+            // Action: Reorder within group or move across priority groups
+            || incoming().diff(existing()).affectedKeys().hasOnly(['priority', 'sortOrder', 'updatedAt'])
           );
 
-        allow delete: if isOwner(userId) && isValidId(listId) && isValidId(itemId);
+        allow delete: if isValidId(listId)
+          && isValidId(itemId)
+          && canEditItems(userId, listId);
       }
+    }
+
+    // -------------------------------------------------------------------------
+    // Shared List Membership Pointers: /users/{userId}/memberships/{listId}
+    // -------------------------------------------------------------------------
+    match /users/{userId}/memberships/{listId} {
+      allow get: if isOwner(userId) && isValidId(listId);
+      allow list: if isOwner(userId);
+
+      // Created atomically alongside the member document on invite acceptance.
+      allow create: if isOwner(userId)
+        && isValidId(listId)
+        && isValidMembershipPointer(incoming(), userId, listId)
+        && incoming().joinedAt == request.time
+        && existsAfter(memberPath(incoming().ownerId, listId, userId));
+
+      allow update: if false;
+
+      // Member can delete when leaving/cleaning up; list owner can delete on removal/list delete.
+      allow delete: if isValidId(listId)
+        && (isOwner(userId) || (isSignedIn() && existing().ownerId == request.auth.uid));
+    }
+
+    // -------------------------------------------------------------------------
+    // List Invitations: /invitations/{inviteId}
+    // ID is deterministically {listId}__{normalizedLowercaseEmail}
+    // -------------------------------------------------------------------------
+    match /invitations/{inviteId} {
+      allow get: if isSignedIn()
+        && isValidInviteId(inviteId)
+        && (existing().ownerId == request.auth.uid || (authEmail() != '' && existing().inviteeEmail == authEmail()));
+
+      allow list: if isSignedIn()
+        && (existing().ownerId == request.auth.uid || (authEmail() != '' && existing().inviteeEmail == authEmail()));
+
+      allow create: if isSignedIn()
+        && isValidInviteId(inviteId)
+        && isValidInvitation(incoming())
+        && incoming().ownerId == request.auth.uid
+        && authEmail() != ''
+        && incoming().ownerEmail == authEmail()
+        && incoming().inviteeEmail != authEmail()
+        && inviteId == incoming().listId + '__' + incoming().inviteeEmail
+        && incoming().status == 'pending'
+        && incoming().inviteeUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(listPath(request.auth.uid, incoming().listId));
+
+      allow update: if isSignedIn()
+        && isValidInviteId(inviteId)
+        && isValidInvitation(incoming())
+        && incoming().listId == existing().listId
+        && incoming().ownerId == existing().ownerId
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().inviteeEmail == existing().inviteeEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Owner revokes a pending invitation
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Owner re-invites an email whose previous invitation is no longer pending
+          || (
+            existing().ownerId == request.auth.uid
+            && existing().status in ['declined', 'revoked', 'accepted']
+            && incoming().status == 'pending'
+            && incoming().inviteeUid == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly(['listName', 'ownerName', 'role', 'status', 'inviteeUid', 'updatedAt'])
+          )
+          // Invitee accepts a pending invitation (must atomically create member doc)
+          || (
+            authEmail() != ''
+            && existing().inviteeEmail == authEmail()
+            && existing().status == 'pending'
+            && incoming().status == 'accepted'
+            && incoming().inviteeUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'inviteeUid', 'updatedAt'])
+            && existsAfter(memberPath(existing().ownerId, existing().listId, request.auth.uid))
+          )
+          // Invitee declines a pending invitation
+          || (
+            authEmail() != ''
+            && existing().inviteeEmail == authEmail()
+            && existing().status == 'pending'
+            && incoming().status == 'declined'
+            && incoming().inviteeUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'inviteeUid', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isValidInviteId(inviteId)
+        && existing().ownerId == request.auth.uid;
     }
   }
 }
